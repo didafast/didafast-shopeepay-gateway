@@ -1,0 +1,28 @@
+services:
+  shopeepay-gateway:
+    build:
+      context: .
+    image: didafast/shopeepay-gateway:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8088
+      DATABASE: /data/qris.db
+    ports:
+      # Aman secara default: hanya dapat diakses dari VPS itu sendiri.
+      # Nginx/Caddy di host dapat meneruskan HTTPS ke port ini.
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - shopeepay_gateway_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  shopeepay_gateway_data:
