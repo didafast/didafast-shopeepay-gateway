@@ -94,3 +94,24 @@ def test_legacy_routes_are_compatible(monkeypatch, settings: Settings) -> None:
             body["data"]["transactions"][0]["time"], "%Y-%m-%d %H:%M:%S"
         ).replace(tzinfo=timezone(timedelta(hours=7)))
         assert abs(int(parsed.timestamp()) - paid_at) < 60
+
+def test_merchant_qr_is_unchanged_and_opt_in(monkeypatch, settings):
+    from qris_gateway.qris import describe
+    from qris_gateway.service import render_qr_png
+
+    settings.mock_mode = True
+    monkeypatch.setattr(Settings, "load", classmethod(lambda cls: settings))
+    with TestClient(create_app()) as client:
+        def generate(**extra):
+            return client.post("/shopeepay-v2/api/qris/generate",
+                json={"amount": 12500, "static_qr": settings.qris_static, **extra},
+                headers={"X-API-Key": settings.api_key}).json()
+
+        original = generate()
+        assert "static_qr_url" not in original
+        qr = generate(include_static=True)
+        assert qr["qr_url"] == original["qr_url"]
+        assert describe(qr["qr_payload"])["amount"] == "12500"
+        assert base64.b64decode(qr["static_qr_url"].split(",")[1]) == render_qr_png(settings.qris_static)
+        assert base64.b64decode(qr["qr_url"].split(",")[1]) == render_qr_png(qr["qr_payload"])
+        assert "static_qr_url" not in generate(static_qr=qr["qr_payload"], include_static=True)

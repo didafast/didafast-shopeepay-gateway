@@ -158,8 +158,10 @@ class ShopeePartnerClient:
             }
         }
         data = await self._post(self._s.shopee_list_path, body)
-        payload = data.get("data") or {}
-        rows = payload.get("list") or []
+        payload = data.get("data")
+        if not isinstance(payload, dict) or not isinstance(payload.get("list"), list):
+            raise ShopeeError("Format daftar mutasi tidak valid")
+        rows = payload["list"]
         next_cursor = str(payload.get("next_position") or "")
         return rows, next_cursor
 

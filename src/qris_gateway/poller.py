@@ -52,11 +52,13 @@ class Poller:
         db: Database,
         source: TransactionSource,
         bus: EventBus,
+        alerts=None,
     ) -> None:
         self._s = settings
         self._db = db
         self._source = source
         self._bus = bus
+        self._alerts = alerts
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
         self.stats = PollerStats()
@@ -97,6 +99,8 @@ class Poller:
             except asyncio.CancelledError:
                 raise
             except TokenInvalid as exc:
+                if self._alerts:
+                    self._alerts.rejected()
                 self.stats.errors += 1
                 self.stats.last_error = f"token: {exc}"
                 self._db.set_state(SESSION_HEALTH_KEY, "0")

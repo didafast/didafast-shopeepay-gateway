@@ -22,6 +22,14 @@ Semua endpoint berikut memerlukan header `X-API-Key`:
 API order native juga tersedia di `/docs`: order idempoten, nominal unik,
 status, QR PNG, SSE, orphan payment, dan statistik.
 
+## Kompatibilitas checkout
+
+- Kirim `include_static: true` saat membuat QR untuk meminta `static_qr_url`, gambar QR merchant asli tanpa nominal. Tampilkan sebagai pilihan jika ShopeePay menolak QR bernominal. Pelanggan harus memasukkan total persis termasuk kode unik sebelum invoice berakhir. Jangan meminta pelanggan yang sudah bayar mengulangi pembayaran.
+- `qr_url` tetap memuat gambar bernominal. `qr_payload` berisi teks yang sama dengan isi gambar. Konversi lokal tidak mendaftarkan invoice ke ShopeePay.
+- Untuk mutasi, kirim `start_time` berupa detik Unix saat invoice dibuat. Hasil dapat mencakup transaksi sebelumnya dalam jam yang sama. Selalu cocokkan nominal, waktu dan ID transaksi di backend pemanggil. Gateway membaca halaman berikutnya hingga selesai dan mengembalikan HTTP 502 bila hasil terpotong. Coba lagi tanpa menandai invoice gagal.
+- Cache per sesi berlaku 3 detik. Set `MUTATION_CACHE_SECONDS=0` untuk mematikannya. Gunakan `INVOICE_MAX_PAGES=100` dan `LEGACY_MUTATION_MAX_PAGES=100` untuk batas pencarian baru dan lama.
+- Isi `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` untuk notifikasi penolakan sesi, maksimal sekali per 15 menit per proses. Mode mock tidak mengirim pesan.
+
 ## Siapkan konfigurasi
 
 ```bash

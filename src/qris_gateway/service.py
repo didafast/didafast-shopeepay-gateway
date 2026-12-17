@@ -150,7 +150,7 @@ class OrderService:
 # ---------------------------------------------------------------------------
 
 
-def render_qr_png(payload: str, *, box_size: int = 8, border: int = 2) -> bytes:
+def render_qr_png(payload: str, *, box_size: int = 8, border: int = 4) -> bytes:
     """Render QRIS menjadi PNG di server sendiri.
 
     Sengaja tidak memakai layanan pihak ketiga: payload QRIS memuat NMID
@@ -163,13 +163,9 @@ def render_qr_png(payload: str, *, box_size: int = 8, border: int = 2) -> bytes:
             "Pustaka 'qrcode' belum terpasang. Jalankan: pip install qrcode[pil]"
         ) from None
 
-    img = qrcode.make(payload)
-    # qrcode.make tidak menerima box_size langsung; bikin ulang secara eksplisit.
-    import qrcode as _q
-
-    qr = _q.QRCode(
+    qr = qrcode.QRCode(
         version=None,
-        error_correction=_q.constants.ERROR_CORRECT_M,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
         box_size=box_size,
         border=border,
     )

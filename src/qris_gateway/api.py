@@ -9,13 +9,10 @@ from __future__ import annotations
 
 import base64
 import binascii
-import io
 import json
 import logging
 import secrets
 import time
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 from urllib.parse import unquote
@@ -25,9 +22,10 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import ConfigError, Settings
-from .db import Database, TX_SUCCESS, to_transactions
+from .db import Database
+from .feed import MutationFeed, SessionAlerts
 from .events import EventBus
-from .qris import QRISError, make_dynamic, validate_crc
+from .qris import QRISError, describe, make_dynamic, validate_crc
 from .shopee import ShopeeError, ShopeePartnerClient, TokenInvalid
 from .service import OrderService, ServiceError, render_qr_png
 
@@ -61,10 +59,12 @@ class LegacyLoginRequest(BaseModel):
 
 class LegacyQRRequest(BaseModel):
     amount: int = Field(..., ge=1, le=9_999_999)
+    include_static: bool = False
     static_qr: str = Field(..., min_length=20, max_length=8_192)
 
 
 class LegacyMutationRequest(BaseModel):
+    start_time: int | None = Field(default=None, ge=1)
     token: str = Field(..., min_length=8, max_length=16_384)
 
 
@@ -79,6 +79,7 @@ class AppState:
     def __init__(self) -> None:
         self.settings: Settings
         self.db: Database
+        self.feed: MutationFeed
         self.bus: EventBus
         self.source: ShopeePartnerClient
         self.service: OrderService
@@ -105,6 +106,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     state.bus = EventBus()
     state.service = OrderService(settings, state.db)
 
+    alerts = SessionAlerts(settings)
+    state.poller = None
     if settings.ready:
         if settings.mock_mode:
             from .mock import MockSource
@@ -117,7 +120,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else:
             state.source = ShopeePartnerClient(settings)
         state.poller = Poller(
-            settings=settings, db=state.db, source=state.source, bus=state.bus
+            settings=settings, db=state.db, source=state.source, bus=state.bus, alerts=alerts
         )
         state.poller.start()
     else:
@@ -127,6 +130,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         state.source = None  # type: ignore[assignment]
 
+    state.feed = MutationFeed(settings, alerts, state.source if settings.mock_mode else None)
     try:
         yield
     finally:
@@ -226,6 +230,12 @@ def create_app() -> FastAPI:
                 point_of_initiation=state.settings.point_of_initiation,
             )
             png = render_qr_png(payload)
+            original = describe(body.static_qr)
+            extra = {}
+            if (body.include_static and original["point_of_initiation"] == "11"
+                    and original["amount"] is None and original["currency"] == "360"):
+                static_png = render_qr_png(body.static_qr)
+                extra["static_qr_url"] = "data:image/png;base64," + base64.b64encode(static_png).decode("ascii")
         except (QRISError, ServiceError, ValueError) as exc:
             return {"success": False, "message": f"QRIS tidak valid: {exc}"}
 
@@ -234,6 +244,8 @@ def create_app() -> FastAPI:
             "success": True,
             "amount": body.amount,
             "qr_url": f"data:image/png;base64,{encoded}",
+            "qr_payload": payload,
+            **extra,
         }
 
     @app.post(
@@ -243,47 +255,8 @@ def create_app() -> FastAPI:
     )
     async def legacy_mutations(body: LegacyMutationRequest) -> dict[str, Any]:
         """Kembalikan mutasi dalam bentuk yang dipakai GampilOh, web, dan bot."""
-        client: Any = None
-        close_client = False
         try:
-            if state.settings.mock_mode:
-                client = state.source
-            else:
-                client = ShopeePartnerClient(
-                    replace(state.settings, shopee_token=body.token)
-                )
-                close_client = True
-
-            now = int(time.time())
-            start = now - state.settings.legacy_mutation_lookback
-            rows: list[dict[str, Any]] = []
-            cursor = ""
-            seen_cursors: set[str] = set()
-            for _ in range(state.settings.legacy_mutation_max_pages):
-                page, next_cursor = await client.list_transactions(
-                    start, now, state.settings.poll_page_size, cursor
-                )
-                rows.extend(page)
-                if not next_cursor or next_cursor in seen_cursors:
-                    break
-                seen_cursors.add(next_cursor)
-                cursor = next_cursor
-
-            jakarta = timezone(timedelta(hours=7), name="Asia/Jakarta")
-            transactions = [
-                {
-                    "id": txn.txn_id,
-                    "transactionId": txn.txn_id,
-                    "time": datetime.fromtimestamp(
-                        txn.create_time, tz=jakarta
-                    ).strftime("%Y-%m-%d %H:%M:%S"),
-                    "issuer": "ShopeePay/QRIS",
-                    "amount": txn.amount,
-                    "status": "success",
-                }
-                for txn in to_transactions(rows)
-                if txn.status == TX_SUCCESS and txn.amount > 0 and txn.create_time > 0
-            ]
+            transactions = await state.feed.read(body.token, body.start_time)
             return {
                 "success": True,
                 "data": {"message": "OK", "transactions": transactions},
@@ -298,16 +271,11 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail={"success": False, "message": f"ShopeePay upstream gagal: {exc}"},
             ) from exc
-        finally:
-            if close_client and client:
-                await client.aclose()
 
     # -- QRIS ----------------------------------------------------------- #
 
     @app.get("/qris/inspect", tags=["qris"], dependencies=[Depends(require_api_key)])
     async def inspect_qris() -> dict[str, Any]:
-        from .qris import describe
-
         return {"ok": True, "data": describe(state.settings.qris_static)}
 
     # -- order ---------------------------------------------------------- #

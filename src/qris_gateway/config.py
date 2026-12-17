@@ -65,7 +65,9 @@ class Settings:
 
     # --- endpoint kompatibilitas aplikasi lama ----------------------------
     legacy_mutation_lookback: int = 86_400
-    legacy_mutation_max_pages: int = 5
+    legacy_mutation_max_pages: int = 100
+    invoice_max_pages: int = 100
+    mutation_cache_seconds: int = 3
 
     # --- order -------------------------------------------------------------
     amount_suffix_min: int = 1
@@ -118,7 +120,9 @@ class Settings:
             poll_page_size=_env_int("POLL_PAGE_SIZE", 50),
             poll_max_backoff=float(_env("POLL_MAX_BACKOFF", "60")),
             legacy_mutation_lookback=_env_int("LEGACY_MUTATION_LOOKBACK", 86_400),
-            legacy_mutation_max_pages=_env_int("LEGACY_MUTATION_MAX_PAGES", 5),
+            legacy_mutation_max_pages=_env_int("LEGACY_MUTATION_MAX_PAGES", 100),
+            invoice_max_pages=_env_int("INVOICE_MAX_PAGES", 100),
+            mutation_cache_seconds=max(0, min(10, _env_int("MUTATION_CACHE_SECONDS", 3))),
             amount_suffix_min=_env_int("AMOUNT_SUFFIX_MIN", 1),
             amount_suffix_max=_env_int("AMOUNT_SUFFIX_MAX", 999),
             order_ttl=_env_int("ORDER_TTL", 900),
