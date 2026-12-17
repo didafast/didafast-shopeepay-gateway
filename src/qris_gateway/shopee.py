@@ -114,6 +114,8 @@ class ShopeePartnerClient:
                     raise TokenInvalid(f"HTTP {resp.status_code}: sesi ditolak")
                 resp.raise_for_status()
                 data = resp.json()
+                if not isinstance(data, dict):
+                    raise ShopeeError("Format respons ShopeePay tidak valid")
                 code = data.get("code")
                 if code not in (0, None):
                     msg = str(data.get("msg") or "kode tidak dikenal")
@@ -159,10 +161,23 @@ class ShopeePartnerClient:
         }
         data = await self._post(self._s.shopee_list_path, body)
         payload = data.get("data")
-        if not isinstance(payload, dict) or not isinstance(payload.get("list"), list):
+        if not isinstance(payload, dict):
             raise ShopeeError("Format daftar mutasi tidak valid")
-        rows = payload["list"]
-        next_cursor = str(payload.get("next_position") or "")
+        rows = payload.get("list")
+        position = payload.get("next_position")
+        if position is not None and type(position) not in (str, int):
+            raise ShopeeError("Format posisi mutasi tidak valid")
+        next_cursor = str(position or "")
+        if not next_cursor and (payload.get("has_more") or payload.get("hasMore")):
+            raise ShopeeError("Riwayat mutasi belum lengkap, ulangi verifikasi")
+        # An empty final page can omit the repeated field or encode it as
+        # null. Never substitute [] for an error or a page with more data.
+        if rows is None and not next_cursor and data.get("code") == 0 and not data.get("error"):
+            empty_fields = {"list", "next_position", "has_more", "hasMore"}
+            if (cursor or "list" in payload) and payload.keys() <= empty_fields:
+                return [], ""
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ShopeeError("Format daftar mutasi tidak valid")
         return rows, next_cursor
 
     async def get_issuer(self, txn_id: str) -> str | None:
