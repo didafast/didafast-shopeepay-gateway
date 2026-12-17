@@ -59,6 +59,34 @@ def test_empty_first_page_never_creates_a_payment(checkout):
     assert read({"list": None}).json()["data"]["transactions"] == []
 
 
+def test_partner_summary_after_two_rows_keeps_only_successful_payment(checkout):
+    read, post = checkout
+    summary = {"total": 2, "totalCompletedCount": 1, "totalNetSales": 12345}
+    first = {**first_page(), **summary}
+    first["list"].append(dict(first["list"][0], transactionId="pending", status=1))
+    response = read(first, {"last_position": "previous", **summary})
+    assert response.status_code == 200
+    rows = response.json()["data"]["transactions"]
+    assert [(row["transactionId"], row["amount"]) for row in rows] == [("test-paid", 12345)]
+    assert post.await_count == 2
+
+
+def test_summary_cannot_replace_first_page_or_hide_more_pages(checkout):
+    read, _ = checkout
+    summary = {"last_position": "previous", "total": 2, "totalCompletedCount": 1,
+               "totalNetSales": 12345}
+    assert read(summary).status_code == 502
+    assert read(first_page(), dict(summary, next_position="more")).status_code == 502
+    assert read(first_page(), dict(summary, has_more=True)).status_code == 502
+    assert read(first_page(), dict(summary, error="unavailable")).status_code == 502
+
+
+def test_zero_summary_is_empty_not_paid(checkout):
+    read, _ = checkout
+    response = read({"total": 0, "totalCompletedCount": 0, "totalNetSales": 0})
+    assert response.json()["data"]["transactions"] == []
+
+
 def test_two_distinct_payments_remain_distinct_across_pages(checkout):
     read, _ = checkout
     first = first_page()

@@ -176,6 +176,15 @@ class ShopeePartnerClient:
             empty_fields = {"list", "next_position", "has_more", "hasMore"}
             if (cursor or "list" in payload) and payload.keys() <= empty_fields:
                 return [], ""
+            # Partner-web can return a summary after the last batch. Its
+            # last_position points backwards and must never be followed.
+            summary = {"total", "totalCompletedCount", "totalNetSales"}
+            allowed = empty_fields | summary | {"last_position"}
+            if summary <= payload.keys() <= allowed:
+                if cursor and "last_position" in payload:
+                    return [], ""
+                if all(str(payload[key]) == "0" for key in summary):
+                    return [], ""
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ShopeeError("Format daftar mutasi tidak valid")
         return rows, next_cursor
